@@ -1,6 +1,6 @@
-__pycache__/
-*.pyc
-.pytest_cache/
+build*/
+*.o
+*.a
 
 # clangd-ready: compilation database links, cache and workspace config (never versioned)
 compile_commands.json

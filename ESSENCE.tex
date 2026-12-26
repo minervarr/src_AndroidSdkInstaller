@@ -4,13 +4,32 @@
 \title{Essence of AndroidSdkInstaller}\author{src\_AndroidSdkInstaller}\date{2026-12-26}
 \begin{document}\maketitle
 \section*{What is essential}
-One module, \code{android\_sdk\_core.py} (Python 3.10+, standard library only, no user interface): resolve Android SDK/NDK packages from Google's own manifest (\code{repository2-3.xml}), pick versions (\code{resolve}, \code{family}, stable versus pre-release), build an install plan (\code{build\_plan}, \code{Step}), download with resume and retries and verify the SHA-1 Google publishes (\code{download}), extract safely with symlinks kept (\code{install}), write the \code{env.sh} (\code{write\_env}) and detect the JDK (\code{java\_details}). Embedding: put the file on \code{sys.path} and import it; a front end only has to call \code{fetch\_manifest}, \code{load\_archives}, \code{build\_plan}, \code{download}, \code{install}.
+A C++20 library, namespace \code{sdk}, no user interface, that installs Android SDK/NDK packages from Google's own manifest (\code{repository2-3.xml}):
+\begin{itemize}[nosep]
+\item \code{manifest}: \code{fetch\_manifest} (24 hour cache, \code{.part} file) and \code{load\_archives} (Linux packages of this CPU, x64 or aarch64, into the insertion-ordered table \code{Packages}).
+\item \code{resolve}: \code{sort\_key}, \code{is\_stable}, \code{family}, \code{resolve} (latest alias, newest stable, \code{r27c}, \code{36}, \code{none}).
+\item \code{download}: resumable, 5 attempts with back-off, verifies the SHA-1 Google publishes.
+\item \code{install}: extracts into a staging directory, drops the single top-level directory, replaces the destination; extraction sits behind the interface \code{Unzipper} (\code{CommandUnzipper} runs \code{unzip} or \code{bsdtar}, which keeps NDK symlinks and modes).
+\item \code{plan}: \code{Options}, \code{build\_plan}, \code{Step}, \code{is\_installed}, \code{write\_env} (\code{env.sh}), \code{java\_details} and \code{parse\_java\_major}.
+\item Support: \code{xml} (own small reader), \code{util} (own SHA-1, \code{human}, PATH lookup, process capture), \code{error} (exceptions and the \code{Events} callbacks), \code{http} (the interface \code{Http}).
+\end{itemize}
+Files: \code{CMakeLists.txt} (standalone, target \code{android\_sdk\_core}, alias \code{android\_sdk::core}), \code{include/android\_sdk/} (umbrella header \code{sdk.hh}), \code{src/}, \code{LICENSE}.
+The core never prints and never ends the process: messages and progress go through \code{Events}, failures are exceptions derived from \code{sdk::Error} (\code{ResolveError} keeps the text of the old \code{SystemExit}).
 \section*{What is deliberately outside}
-The command-line program (\code{android\_sdk\_setup.py}: argparse, plan table, Java report, smoke test) and the GTK4/libadwaita window (\code{android\_sdk\_gui.py}, which drives Google's own \code{android} CLI and does not use this core) are developer front ends: they live in \code{test\_AndroidSdkInstaller/tools}. Packaging (PKGBUILD, \code{.desktop}) is in \code{test\_AndroidSdkInstaller/packaging}; the manual in \code{doc\_AndroidSdkInstaller}.
-\section*{Known imperfections (kept to preserve behaviour)}
-\code{fetch\_manifest} and \code{download} print progress to stdout/stderr, and \code{resolve} raises \code{SystemExit} on an unknown version; a C++ port or a GUI front end should replace both with callbacks and exceptions. Linux hosts only (\code{host-os} is fixed to \code{linux}).
+The command line (\code{android\_sdk\_setup.py}) and the GTK4/libadwaita window (\code{android\_sdk\_gui.py}, which drives Google's \code{android} tool and does not use this core) are developer front ends in Python: they live in \code{test\_AndroidSdkInstaller/tools} and are developer tools, not a public application. The original Python core is kept in \code{test\_AndroidSdkInstaller/reference\_python} as the oracle of the conformance tests (the Python front ends still import it); it is not part of this repository. Tests, fixtures, packaging (PKGBUILD, \code{.desktop}): \code{test\_AndroidSdkInstaller}. Manual and decisions: \code{doc\_AndroidSdkInstaller}.
+\section*{Libraries}
+Bundled: none (no submodules). Required: the C++20 standard library and POSIX (\code{posix\_spawn}, \code{poll}, \code{uname}). Optional: \code{libcurl} via \code{find\_package(CURL)}, only for \code{make\_curl\_http()}; without it the library builds and a host passes its own \code{sdk::Http} (\code{make\_curl\_http()} then returns \code{nullptr}). At run time the extraction calls \code{unzip} (or \code{bsdtar}) and \code{java\_details} calls \code{java -version}.
+\section*{What each platform repo must provide}
+An entry point (a window or a command line), the choice of transport (\code{make\_curl\_http()} or its own \code{Http}: on Android the platform's HTTP stack), the extraction (\code{CommandUnzipper} on Linux; any \code{Unzipper} that keeps symlinks and modes elsewhere), the install folder, packaging, and the conversion of \code{Events} into what the user sees. Linux is the only supported host: \code{host-os} is fixed to \code{linux} when reading the manifest, and the process helpers are POSIX.
+\section*{How another application embeds it}
+\code{add\_subdirectory(src\_AndroidSdkInstaller)}, link \code{android\_sdk::core}, include \code{android\_sdk/sdk.hh}. Typical flow: \code{fetch\_manifest}, \code{load\_archives}, \code{build\_plan(Options)}, then for each \code{Step} not \code{is\_installed}: \code{download}, \code{install}; finally \code{write\_env}.
 \section*{Platform repos}
-None. A public application (a designed installer window) would be \code{src\_linux\_AndroidSdkInstaller}, with this repo as a submodule; it does not exist yet because the GTK window is a developer tool.
-\section*{Naming}
-The project name \code{AndroidSdkInstaller} is correct: ``Android'' here is the thing installed, not a platform prefix.
+None. A public application (a designed installer window) would be \code{src\_linux\_AndroidSdkInstaller}, with this repository as a submodule; it does not exist because the GTK window is a developer tool.
+\section*{Decisions}
+\begin{itemize}[nosep]
+\item Port of the Python core with the same behaviour; the differences are listed in the changelog of the manual (callbacks instead of \code{print}, exceptions instead of \code{SystemExit}, malformed manifest entries reported instead of crashing).
+\item Own XML reader and SHA-1 instead of tinyxml2 and OpenSSL: less to install, and the manifest uses only elements, attributes, text, entities and CDATA. Namespaces are not interpreted (prefixed names stay as written), as the former code did with unprefixed children.
+\item Extraction stays an external program behind an interface: a plain zip reader would lose NDK symlinks and permissions.
+\item The project name \code{AndroidSdkInstaller} is correct: ``Android'' is the thing installed, not a platform prefix.
+\end{itemize}
 \end{document}
