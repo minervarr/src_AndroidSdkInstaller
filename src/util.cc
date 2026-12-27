@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include "arc/sha1.hh"
 #include "android_sdk/util.hh"
 
 #include <fcntl.h>
@@ -162,73 +163,18 @@ ProcessResult run_process(const std::vector<std::string>& argv, int timeout_s) {
 }
 
 // ---- SHA-1 ---------------------------------------------------------------------------------------------------
+// Implemented by src_ArchiveEngine (arc::Sha1: SHA-NI / ARMv8 crypto when the CPU has them, portable otherwise).
 
-namespace {
-inline std::uint32_t rol(std::uint32_t v, int s) { return (v << s) | (v >> (32 - s)); }
-}
+Sha1::Sha1() = default;
+void Sha1::update(const void* data, std::size_t len) { impl_.update(data, len); }
+std::string Sha1::hex_digest() { return impl_.hex(); }
 
-Sha1::Sha1() : h_{0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u} {}
-
-void Sha1::block(const unsigned char* p) {
-  std::uint32_t w[80];
-  for (int i = 0; i < 16; ++i)
-    w[i] = (std::uint32_t(p[4 * i]) << 24) | (std::uint32_t(p[4 * i + 1]) << 16) |
-           (std::uint32_t(p[4 * i + 2]) << 8) | std::uint32_t(p[4 * i + 3]);
-  for (int i = 16; i < 80; ++i) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-  std::uint32_t a = h_[0], b = h_[1], c = h_[2], d = h_[3], e = h_[4];
-  for (int i = 0; i < 80; ++i) {
-    std::uint32_t f, k;
-    if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
-    else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
-    else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
-    else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
-    std::uint32_t t = rol(a, 5) + f + e + k + w[i];
-    e = d; d = c; c = rol(b, 30); b = a; a = t;
-  }
-  h_[0] += a; h_[1] += b; h_[2] += c; h_[3] += d; h_[4] += e;
-}
-
-void Sha1::update(const void* data, std::size_t len) {
-  const auto* p = static_cast<const unsigned char*>(data);
-  total_ += len;
-  while (len > 0) {
-    std::size_t n = std::min(len, sizeof buf_ - buf_len_);
-    std::memcpy(buf_ + buf_len_, p, n);
-    buf_len_ += n; p += n; len -= n;
-    if (buf_len_ == 64) { block(buf_); buf_len_ = 0; }
-  }
-}
-
-std::string Sha1::hex_digest() {
-  std::uint64_t bits = total_ * 8;
-  unsigned char pad = 0x80;
-  update(&pad, 1);
-  unsigned char zero = 0;
-  while (buf_len_ != 56) update(&zero, 1);
-  unsigned char lenb[8];
-  for (int i = 0; i < 8; ++i) lenb[i] = static_cast<unsigned char>(bits >> (56 - 8 * i));
-  update(lenb, 8);
-  char out[41];
-  for (int i = 0; i < 5; ++i) std::snprintf(out + 8 * i, 9, "%08x", h_[i]);
-  return out;
-}
-
-std::string sha1_hex(std::string_view data) {
-  Sha1 s;
-  s.update(data.data(), data.size());
-  return s.hex_digest();
-}
+std::string sha1_hex(std::string_view data) { return arc::sha1_hex(data); }
 
 std::string sha1_file(const fs::path& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) throw Error("cannot read " + path.string());
-  Sha1 s;
-  std::vector<char> chunk(1 << 20);
-  while (in) {
-    in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-    s.update(chunk.data(), static_cast<std::size_t>(in.gcount()));
-  }
-  return s.hex_digest();
+  auto r = arc::sha1_file_hex(path.string());
+  if (!r) throw Error("cannot read " + path.string());
+  return r.take();
 }
 
 }  // namespace sdk

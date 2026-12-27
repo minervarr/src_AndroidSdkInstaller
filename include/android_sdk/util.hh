@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Small helpers shared by the core: formatting, host detection, PATH lookup, process capture, hashing.
 #pragma once
+#include "arc/sha1.hh"
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -31,18 +32,14 @@ struct ProcessResult {
 // Run argv[0] (looked up in PATH), capturing stdout and stderr (stdin closed). timeout_s <= 0: no timeout.
 ProcessResult run_process(const std::vector<std::string>& argv, int timeout_s);
 
-// SHA-1 (own implementation, no library). Lowercase hex.
+// SHA-1, lowercase hex: wrapper over arc::Sha1 of src_ArchiveEngine.
 class Sha1 {
  public:
   Sha1();
   void update(const void* data, std::size_t len);
   std::string hex_digest();     // finishes the hash
  private:
-  void block(const unsigned char* p);
-  std::uint32_t h_[5];
-  unsigned char buf_[64];
-  std::size_t buf_len_ = 0;
-  std::uint64_t total_ = 0;
+  arc::Sha1 impl_;
 };
 std::string sha1_hex(std::string_view data);
 // Throws Error if the file cannot be read.
